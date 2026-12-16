@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Download, Film, Loader2, RefreshCw, X } from 'lucide-react';
 import type { ExportFormat, RecordedClip } from '../types/recorder';
 import { triggerNativeDownload } from '../hooks/useMediaStudio';
+import { convertClipInBrowser } from '../utils/browserConverter';
 import {
   OPTIONAL_EXPORT_FORMATS,
   estimateConversionSeconds,
@@ -17,11 +18,11 @@ interface ExportModalProps {
 }
 
 interface ConversionProgressState {
-  status: 'uploading' | 'processing' | 'done' | 'error';
+  status: 'loading-engine' | 'processing' | 'done' | 'error';
   percent: number;
   elapsedSec: number;
   etaSec: number | null;
-  jobId?: string;
+  downloadUrl?: string;
   filename?: string;
   outputSize?: number;
   error?: string;
@@ -34,68 +35,20 @@ export function ExportModal({
   onClose,
 }: ExportModalProps) {
   const [selectedFormat, setSelectedFormat] = useState<ExportFormat>('mp4');
-  const [ffmpegAvailable, setFfmpegAvailable] = useState<boolean>(true);
   const [conversion, setConversion] = useState<ConversionProgressState | null>(null);
-
-  useEffect(() => {
-    fetch('/api/capabilities')
-      .then((r) => r.json())
-      .then((d) => setFfmpegAvailable(Boolean(d.ffmpeg)))
-      .catch(() => setFfmpegAvailable(false));
-  }, []);
 
   // Reset conversion UI when switching clips
   useEffect(() => {
     setConversion(null);
   }, [activeClip?.id]);
 
-  // Poll conversion job status
+  // Revoke converted object URL on unmount/change
   useEffect(() => {
-    if (!conversion?.jobId || (conversion.status !== 'processing' && conversion.status !== 'uploading')) {
-      return;
-    }
-
-    const jobId = conversion.jobId;
-    const timer = window.setInterval(async () => {
-      try {
-        const res = await fetch(`/api/convert/${jobId}`);
-        if (!res.ok) {
-          throw new Error('No se pudo consultar el progreso de conversión.');
-        }
-        const data = await res.json();
-        setConversion({
-          jobId,
-          status: data.status,
-          percent: data.percent ?? 0,
-          elapsedSec: data.elapsedSec ?? 0,
-          etaSec: data.etaSec ?? null,
-          filename: data.filename,
-          outputSize: data.outputSize,
-          error: data.error,
-        });
-
-        if (data.status === 'done') {
-          triggerNativeDownload(`/api/convert/${jobId}/download`, data.filename);
-          window.clearInterval(timer);
-        } else if (data.status === 'error') {
-          window.clearInterval(timer);
-        }
-      } catch (err) {
-        setConversion((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: 'error',
-                error: err instanceof Error ? err.message : 'Error de red durante la conversión.',
-              }
-            : null,
-        );
-        window.clearInterval(timer);
-      }
-    }, 600);
-
-    return () => window.clearInterval(timer);
-  }, [conversion?.jobId, conversion?.status]);
+    const url = conversion?.downloadUrl;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [conversion?.downloadUrl]);
 
   if (!activeClip) {
     return (
@@ -130,55 +83,68 @@ export function ExportModal({
   const startConversion = async () => {
     try {
       setConversion({
-        status: 'uploading',
+        status: 'loading-engine',
         percent: 0,
         elapsedSec: 0,
         etaSec: estimate.maxSec,
       });
 
       const baseName = activeClip.filename.replace(/\.[^.]+$/, '');
-      const params = new URLSearchParams({
-        format: selectedFormat,
-        sourceExt: activeClip.extension,
+      const result = await convertClipInBrowser(
+        activeClip.blob,
+        activeClip.extension,
         baseName,
-        durationSec: String(activeClip.durationSec),
-      });
-
-      const res = await fetch(`/api/convert?${params.toString()}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': activeClip.mimeType || 'application/octet-stream',
+        selectedFormat,
+        {
+          onStage: (stage) => {
+            setConversion((prev) => ({
+              status: stage,
+              percent: stage === 'processing' ? 2 : 0,
+              elapsedSec: prev?.elapsedSec ?? 0,
+              etaSec: estimate.maxSec,
+            }));
+          },
+          onProgress: (percent, elapsedSec, etaSec) => {
+            setConversion((prev) => ({
+              ...prev,
+              status: 'processing',
+              percent,
+              elapsedSec,
+              etaSec,
+            }));
+          },
         },
-        body: activeClip.blob,
-      });
+      );
 
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.error || 'Error al iniciar la conversión.');
-      }
-
-      const data = await res.json();
       setConversion({
-        jobId: data.jobId,
-        status: 'processing',
-        percent: 2,
-        elapsedSec: 0,
-        etaSec: estimate.maxSec,
+        status: 'done',
+        percent: 100,
+        elapsedSec: result.elapsedSec,
+        etaSec: 0,
+        downloadUrl: result.url,
+        filename: result.filename,
+        outputSize: result.sizeBytes,
       });
+
+      triggerNativeDownload(result.url, result.filename);
     } catch (err) {
       setConversion({
         status: 'error',
         percent: 0,
         elapsedSec: 0,
         etaSec: null,
-        error: err instanceof Error ? err.message : 'No se pudo iniciar la conversión.',
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo completar la conversión en el navegador.',
       });
     }
   };
 
   const selectedMeta =
     OPTIONAL_EXPORT_FORMATS.find((f) => f.format === selectedFormat) ?? OPTIONAL_EXPORT_FORMATS[0];
-  const isBusy = conversion?.status === 'uploading' || conversion?.status === 'processing';
+  const isBusy =
+    conversion?.status === 'loading-engine' || conversion?.status === 'processing';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 md:p-6">
@@ -257,7 +223,7 @@ export function ExportModal({
             )}
           </div>
 
-          {/* Right: Default Instant Download + Optional Conversion */}
+          {/* Right: Default Instant Download + Optional Client-Side Conversion */}
           <div className="lg:col-span-5 p-5 flex flex-col divide-y divide-white/[0.08]">
             {/* 1. Native Format Download (Default, Zero Conversion) */}
             <div className="pb-5 space-y-3">
@@ -287,117 +253,122 @@ export function ExportModal({
               </button>
             </div>
 
-            {/* 2. Optional Conversion with Approximate Time Warning */}
+            {/* 2. Optional Browser Conversion with Approximate Time Warning */}
             <div className="pt-5 space-y-3.5">
               <div>
                 <h3 className="text-sm font-semibold text-white">
                   Convertir a otro formato (opcional)
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Solo si necesitas compatibilidad específica. La recodificación requiere tiempo de
-                  procesamiento adicional.
+                  Se ejecuta 100% en tu navegador sin subir el video a ningún servidor. La
+                  recodificación requiere tiempo de procesamiento local.
                 </p>
               </div>
 
-              {!ffmpegAvailable ? (
-                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200">
-                  El motor de conversión FFmpeg no está disponible en el servidor en este momento.
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {OPTIONAL_EXPORT_FORMATS.map((fmt) => (
-                      <button
-                        key={fmt.format}
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => {
-                          setSelectedFormat(fmt.format);
-                          setConversion(null);
-                        }}
-                        className={`p-2.5 rounded-lg border text-left transition-colors disabled:opacity-50 ${
-                          selectedFormat === fmt.format
-                            ? 'bg-blue-600/15 border-blue-500/50 text-white'
-                            : 'bg-[#171B24] border-white/[0.07] text-slate-300 hover:border-white/[0.15]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-xs font-semibold">
-                          <span>{fmt.name}</span>
-                          <span className="font-mono text-[11px] text-slate-400">
-                            .{fmt.ext.toUpperCase()}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-400 mt-0.5">{fmt.description}</p>
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Approximate Conversion Time Warning Box */}
-                  <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5">
-                    <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <div className="text-xs text-amber-100 leading-relaxed">
-                      <span className="font-semibold">Tiempo aproximado de conversión: </span>
-                      <span className="font-mono font-semibold text-amber-300">
-                        {estimate.label}
-                      </span>
-                      <span className="block text-[11px] text-amber-200/80 mt-0.5">
-                        Estimado para {formatDuration(activeClip.durationSec)} a{' '}
-                        {activeClip.width}×{activeClip.height} hacia {selectedMeta.name}.
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Conversion Action or Live Progress */}
-                  {conversion && (
-                    <div className="p-3 rounded-lg bg-[#0C0E12] border border-white/[0.08] space-y-2">
-                      {conversion.status === 'error' ? (
-                        <p className="text-xs text-red-400">{conversion.error}</p>
-                      ) : conversion.status === 'done' ? (
-                        <div className="flex items-center justify-between text-xs text-emerald-400">
-                          <span className="inline-flex items-center gap-1.5 font-medium">
-                            <CheckCircle2 className="w-4 h-4" />
-                            Conversión completada ({formatBytes(conversion.outputSize ?? 0)})
-                          </span>
-                          <span className="font-mono">{conversion.elapsedSec.toFixed(1)} s</span>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="inline-flex items-center gap-1.5 text-slate-200">
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
-                              {conversion.status === 'uploading'
-                                ? 'Enviando grabación...'
-                                : 'Convirtiendo formato...'}
-                            </span>
-                            <span className="font-mono text-slate-300">
-                              {conversion.percent}%
-                              {conversion.etaSec !== null ? ` · ~${conversion.etaSec} s rest.` : ''}
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
-                            <div
-                              style={{ width: `${Math.max(4, conversion.percent)}%` }}
-                              className="h-full bg-blue-500 transition-[width] duration-300"
-                            />
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-
+              <div className="grid grid-cols-1 gap-1.5">
+                {OPTIONAL_EXPORT_FORMATS.map((fmt) => (
                   <button
+                    key={fmt.format}
                     type="button"
                     disabled={isBusy}
-                    onClick={startConversion}
-                    className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                    onClick={() => {
+                      setSelectedFormat(fmt.format);
+                      setConversion(null);
+                    }}
+                    className={`p-2.5 rounded-lg border text-left transition-colors disabled:opacity-50 ${
+                      selectedFormat === fmt.format
+                        ? 'bg-blue-600/15 border-blue-500/50 text-white'
+                        : 'bg-[#171B24] border-white/[0.07] text-slate-300 hover:border-white/[0.15]'
+                    }`}
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
-                    {isBusy
-                      ? 'Procesando conversión...'
-                      : `Convertir y descargar (.${selectedMeta.ext.toUpperCase()})`}
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span>{fmt.name}</span>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        .{fmt.ext.toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">{fmt.description}</p>
                   </button>
-                </>
+                ))}
+              </div>
+
+              {/* Approximate Conversion Time Warning Box */}
+              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5">
+                <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-100 leading-relaxed">
+                  <span className="font-semibold">Tiempo aproximado de conversión: </span>
+                  <span className="font-mono font-semibold text-amber-300">{estimate.label}</span>
+                  <span className="block text-[11px] text-amber-200/80 mt-0.5">
+                    Estimado en navegador para {formatDuration(activeClip.durationSec)} a{' '}
+                    {activeClip.width}×{activeClip.height} hacia {selectedMeta.name}.
+                  </span>
+                </div>
+              </div>
+
+              {/* Conversion Action or Live Progress */}
+              {conversion && (
+                <div className="p-3 rounded-lg bg-[#0C0E12] border border-white/[0.08] space-y-2">
+                  {conversion.status === 'error' ? (
+                    <p className="text-xs text-red-400">{conversion.error}</p>
+                  ) : conversion.status === 'done' ? (
+                    <div className="flex items-center justify-between gap-2 text-xs text-emerald-400">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        Listo ({formatBytes(conversion.outputSize ?? 0)})
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono">{conversion.elapsedSec.toFixed(1)} s</span>
+                        {conversion.downloadUrl && conversion.filename && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              triggerNativeDownload(conversion.downloadUrl!, conversion.filename!)
+                            }
+                            className="text-blue-400 hover:text-blue-300 font-medium underline"
+                          >
+                            Volver a descargar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-1.5 text-slate-200">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                          {conversion.status === 'loading-engine'
+                            ? 'Cargando motor FFmpeg en navegador...'
+                            : 'Convirtiendo en el navegador...'}
+                        </span>
+                        <span className="font-mono text-slate-300">
+                          {conversion.percent}%
+                          {conversion.etaSec !== null && conversion.status === 'processing'
+                            ? ` · ~${conversion.etaSec} s rest.`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                        <div
+                          style={{ width: `${Math.max(4, conversion.percent)}%` }}
+                          className="h-full bg-blue-500 transition-[width] duration-300"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
               )}
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={startConversion}
+                className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+                {isBusy
+                  ? 'Procesando en navegador...'
+                  : `Convertir y descargar (.${selectedMeta.ext.toUpperCase()})`}
+              </button>
             </div>
           </div>
         </div>

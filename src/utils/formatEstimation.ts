@@ -41,35 +41,35 @@ export const OPTIONAL_EXPORT_FORMATS: FormatMeta[] = [
     name: 'MP4 (H.264 + AAC)',
     description: 'Máxima compatibilidad en móviles, macOS, Windows y redes sociales.',
     ext: 'mp4',
-    speedMultiplier: 0.45,
+    speedMultiplier: 1.25,
   },
   {
     format: 'mov',
     name: 'MOV (QuickTime)',
     description: 'Ideal para edición en Final Cut, Premiere Pro o dispositivos Apple.',
     ext: 'mov',
-    speedMultiplier: 0.48,
+    speedMultiplier: 1.3,
   },
   {
     format: 'mkv',
     name: 'MKV (Matroska)',
     description: 'Contenedor flexible de alta fidelidad para archivo y postproducción.',
     ext: 'mkv',
-    speedMultiplier: 0.35,
+    speedMultiplier: 1.1,
   },
   {
     format: 'gif',
     name: 'GIF animado',
     description: 'Animación sin audio optimizada con paleta de colores a 12 fps.',
     ext: 'gif',
-    speedMultiplier: 0.85,
+    speedMultiplier: 1.5,
   },
   {
     format: 'mp3',
     name: 'MP3 (Solo audio)',
     description: 'Extrae únicamente la pista mezclada de equipo y micrófono.',
     ext: 'mp3',
-    speedMultiplier: 0.08,
+    speedMultiplier: 0.25,
   },
 ];
 
@@ -81,11 +81,11 @@ export function estimateConversionSeconds(
 ): { minSec: number; maxSec: number; label: string } {
   const meta = OPTIONAL_EXPORT_FORMATS.find((f) => f.format === format) ?? OPTIONAL_EXPORT_FORMATS[0];
   const pixels = Math.max(640 * 360, width * height);
-  const resFactor = format === 'mp3' ? 1 : Math.max(0.6, pixels / (1920 * 1080));
-  const uploadOverhead = 1.5;
-  const base = Math.max(2, durationSec * meta.speedMultiplier * resFactor + uploadOverhead);
-  const minSec = Math.max(2, Math.round(base * 0.75));
-  const maxSec = Math.max(minSec + 2, Math.round(base * 1.35));
+  const resFactor = format === 'mp3' ? 1 : Math.max(0.65, pixels / (1920 * 1080));
+  const wasmStartupOverhead = 3;
+  const base = Math.max(3, durationSec * meta.speedMultiplier * resFactor + wasmStartupOverhead);
+  const minSec = Math.max(3, Math.round(base * 0.75));
+  const maxSec = Math.max(minSec + 3, Math.round(base * 1.4));
 
   return {
     minSec,
