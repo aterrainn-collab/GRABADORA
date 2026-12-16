@@ -158,7 +158,7 @@ export function ControlSidebar({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Fuentes y Audio
+            Fuentes y audio
           </button>
           <button
             type="button"
@@ -169,7 +169,7 @@ export function ControlSidebar({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Cámara y Máscara
+            Cámara y máscara
           </button>
         </div>
       </div>
@@ -315,7 +315,7 @@ export function ControlSidebar({
               >
                 <span className="inline-flex items-center gap-2">
                   <FlipHorizontal className="w-3.5 h-3.5" />
-                  Reflejar cámara (Espejo)
+                  Reflejar cámara (espejo)
                 </span>
                 <span className="font-mono text-[11px]">{cameraConfig.mirror ? 'Sí' : 'No'}</span>
               </button>

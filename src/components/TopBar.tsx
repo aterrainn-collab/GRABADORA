@@ -59,7 +59,7 @@ export function TopBar({
               : 'text-slate-400 border-transparent hover:text-slate-200'
           }`}
         >
-          Cámara y Máscaras
+          Cámara y máscaras
         </button>
         <button
           type="button"

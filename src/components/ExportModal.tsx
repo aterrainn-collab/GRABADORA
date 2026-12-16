@@ -230,11 +230,11 @@ export function ExportModal({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-white">
-                    Formato grabado original (sin conversión)
+                    Formato original grabado (sin conversión)
                   </h3>
                   <p className="text-xs text-slate-400 mt-1 leading-relaxed">
                     {activeClip.autoDownloaded
-                      ? `El archivo se descargó automáticamente en su formato nativo (.${activeClip.extension}) sin pérdida ni esperas.`
+                      ? `El archivo se descargó automáticamente en su formato nativo (.${activeClip.extension}) sin recodificación ni esperas.`
                       : `Descarga directa en el formato nativo en el que se grabó (.${activeClip.extension}), de forma inmediata.`}
                   </p>
                 </div>
@@ -299,7 +299,7 @@ export function ExportModal({
                   <span className="font-semibold">Tiempo aproximado de conversión: </span>
                   <span className="font-mono font-semibold text-amber-300">{estimate.label}</span>
                   <span className="block text-[11px] text-amber-200/80 mt-0.5">
-                    Estimado en navegador para {formatDuration(activeClip.durationSec)} a{' '}
+                    Estimado en el navegador para {formatDuration(activeClip.durationSec)} a{' '}
                     {activeClip.width}×{activeClip.height} hacia {selectedMeta.name}.
                   </span>
                 </div>
@@ -337,7 +337,7 @@ export function ExportModal({
                         <span className="inline-flex items-center gap-1.5 text-slate-200">
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
                           {conversion.status === 'loading-engine'
-                            ? 'Cargando motor FFmpeg en navegador...'
+                            ? 'Cargando motor FFmpeg en el navegador...'
                             : 'Convirtiendo en el navegador...'}
                         </span>
                         <span className="font-mono text-slate-300">
@@ -366,7 +366,7 @@ export function ExportModal({
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
                 {isBusy
-                  ? 'Procesando en navegador...'
+                  ? 'Procesando en el navegador...'
                   : `Convertir y descargar (.${selectedMeta.ext.toUpperCase()})`}
               </button>
             </div>
