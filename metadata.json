@@ -1,0 +1,6 @@
+{
+  "name": "Kapture Studio",
+  "description": "Grabador de pantalla profesional con cámara en vivo, máscaras configurables, mezcla de audio del sistema y micrófono, área personalizada y conversión opcional.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
