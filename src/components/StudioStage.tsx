@@ -307,7 +307,7 @@ export function StudioStage({
           width: `${cameraConfig.width * 100}%`,
           height: `${cameraConfig.height * 100}%`,
         }}
-        className="group absolute z-20 cursor-grab active:cursor-grabbing select-none touch-none"
+        className="group absolute z-20 cursor-grab active:cursor-grabbing select-none touch-none pointer-events-auto"
       >
         {/* Masked camera video preview */}
         <div
@@ -522,7 +522,7 @@ export function StudioStage({
                   className="w-full h-full object-contain pointer-events-none select-none"
                 />
               ) : (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 p-6 text-center bg-[#0D1016]">
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-5 p-6 text-center bg-[#0D1016]">
                   <div className="w-14 h-14 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-slate-300">
                     <Monitor className="w-7 h-7" />
                   </div>
@@ -610,14 +610,14 @@ export function StudioStage({
                       width: `${cropRect.width * 100}%`,
                       height: `${cropRect.height * 100}%`,
                     }}
-                    className="absolute z-10 border-2 border-blue-500 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
+                    className="absolute z-20 border-2 border-blue-500 shadow-[0_0_0_1px_rgba(0,0,0,0.6)] pointer-events-none"
                   >
                     {/* Crop drag handle bar */}
                     <button
                       type="button"
                       onPointerDown={(e) => startCropInteraction(e, 'move')}
                       title="Arrastrar área personalizada"
-                      className="absolute -top-7 left-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-medium cursor-move whitespace-nowrap shadow"
+                      className="absolute -top-7 left-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-medium cursor-move whitespace-nowrap shadow pointer-events-auto"
                     >
                       <Move className="w-3 h-3" />
                       Área · {outputSize.width}×{outputSize.height}
@@ -639,7 +639,7 @@ export function StudioStage({
                       <div
                         key={handle.id}
                         onPointerDown={(e) => startCropInteraction(e, handle.id)}
-                        className={`absolute w-3 h-3 bg-blue-500 border-2 border-white rounded-sm z-30 ${handle.cls}`}
+                        className={`absolute w-3 h-3 bg-blue-500 border-2 border-white rounded-sm z-30 pointer-events-auto ${handle.cls}`}
                       />
                     ))}
 
@@ -647,7 +647,7 @@ export function StudioStage({
                   </div>
                 </>
               ) : (
-                <div data-output-frame="true" className="absolute inset-0">
+                <div data-output-frame="true" className="absolute inset-0 z-20 pointer-events-none">
                   {renderCameraOverlay()}
                 </div>
               )}

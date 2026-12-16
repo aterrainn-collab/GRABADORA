@@ -469,6 +469,21 @@ export function useMediaStudio() {
   const selectScreenSource = useCallback(
     async (modeOverride?: CaptureMode): Promise<boolean> => {
       const activeMode = modeOverride ?? captureModeRef.current;
+
+      if (!window.isSecureContext) {
+        setErrorMsg(
+          'No se puede capturar pantalla en un contexto no seguro. Abre el sitio mediante HTTPS o localhost.',
+        );
+        return false;
+      }
+
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+        setErrorMsg(
+          'Tu navegador no admite navigator.mediaDevices.getDisplayMedia en este entorno.',
+        );
+        return false;
+      }
+
       try {
         setErrorMsg(null);
         const displaySurfaceHint = activeMode === 'window' ? 'window' : 'monitor';
@@ -486,12 +501,17 @@ export function useMediaStudio() {
               autoGainControl: false,
             },
           });
-        } catch {
-          // Fallback if browser rejects displaySurface constraint
-          stream = await navigator.mediaDevices.getDisplayMedia({
-            video: true,
-            audio: true,
-          });
+        } catch (constraintErr) {
+          // Only fallback if the browser rejected constraints, never on permission/cancel errors
+          const errName = constraintErr instanceof Error ? constraintErr.name : '';
+          if (errName === 'OverconstrainedError' || errName === 'TypeError') {
+            stream = await navigator.mediaDevices.getDisplayMedia({
+              video: true,
+              audio: true,
+            });
+          } else {
+            throw constraintErr;
+          }
         }
 
         // Cleanup previous stream
@@ -543,11 +563,11 @@ export function useMediaStudio() {
 
         return true;
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'NotAllowedError') {
-          setErrorMsg('Selección de pantalla cancelada por el usuario.');
+        if (err instanceof Error) {
+          const detail = err.message ? `${err.name}: ${err.message}` : err.name;
+          setErrorMsg(`Error al compartir pantalla — ${detail}`);
         } else {
-          const msg = err instanceof Error ? err.message : 'No se pudo capturar la pantalla.';
-          setErrorMsg(`Error al compartir pantalla: ${msg}`);
+          setErrorMsg(`Error al compartir pantalla — ${String(err)}`);
         }
         return false;
       }
