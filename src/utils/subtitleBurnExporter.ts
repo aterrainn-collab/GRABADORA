@@ -55,6 +55,40 @@ async function decodeClipAudio(blob: Blob): Promise<AudioBuffer | null> {
   }
 }
 
+const VALID_MP4_PRIMARIES = new Set(['bt709', 'bt470bg', 'smpte170m']);
+const VALID_MP4_TRANSFERS = new Set(['bt709', 'smpte170m', 'iec61966-2-1']);
+const VALID_MP4_MATRICES = new Set(['bt709', 'bt470bg', 'smpte170m', 'rgb']);
+
+function sanitizeMp4VideoMeta(
+  meta: EncodedVideoChunkMetadata | undefined,
+): EncodedVideoChunkMetadata | undefined {
+  if (!meta) return undefined;
+  if (!meta.decoderConfig) {
+    const rest = { ...meta };
+    delete rest.decoderConfig;
+    return rest;
+  }
+
+  const cleanDecoderConfig: VideoDecoderConfig = { ...meta.decoderConfig };
+  const cs = cleanDecoderConfig.colorSpace;
+  if (
+    !cs ||
+    !cs.primaries ||
+    !cs.transfer ||
+    !cs.matrix ||
+    !VALID_MP4_PRIMARIES.has(cs.primaries) ||
+    !VALID_MP4_TRANSFERS.has(cs.transfer) ||
+    !VALID_MP4_MATRICES.has(cs.matrix)
+  ) {
+    delete cleanDecoderConfig.colorSpace;
+  }
+
+  return {
+    ...meta,
+    decoderConfig: cleanDecoderConfig,
+  };
+}
+
 async function pickSupportedVideoCodec(
   target: 'mp4' | 'webm',
   width: number,
@@ -82,6 +116,7 @@ async function pickSupportedVideoCodec(
         height,
         bitrate: 6_000_000,
         framerate: 30,
+        ...(target === 'mp4' ? { avc: { format: 'avc' as const } } : {}),
       });
       if (support.supported) return c;
     } catch {
@@ -256,7 +291,7 @@ export async function exportClipWithBurnedSubtitles(
 
   // Decode audio up front (~150 ms)
   const audioBuffer = await decodeClipAudio(clip.blob);
-  const hasAudio = Boolean(audioBuffer && audioBuffer.length > 0);
+  const hasAudio = Boolean(audioBuffer && audioBuffer.length > 0 && audioBuffer.numberOfChannels > 0);
   const channels = audioBuffer ? Math.min(2, audioBuffer.numberOfChannels) : 1;
   const sampleRate = audioBuffer ? audioBuffer.sampleRate : 48000;
 
@@ -345,10 +380,24 @@ export async function exportClipWithBurnedSubtitles(
   }
 
   let encoderErr: Error | null = null;
+  let receivedVideoDecoderConfig = false;
+  let encodedVideoChunks = 0;
 
   const videoEncoder = new VideoEncoder({
     output: (chunk, meta) => {
-      muxer.addVideoChunk(chunk, meta);
+      encodedVideoChunks++;
+      if (container === 'mp4') {
+        const sanitized = sanitizeMp4VideoMeta(meta);
+        if (sanitized?.decoderConfig) {
+          receivedVideoDecoderConfig = true;
+        }
+        muxer.addVideoChunk(chunk, sanitized);
+      } else {
+        if (meta?.decoderConfig) {
+          receivedVideoDecoderConfig = true;
+        }
+        muxer.addVideoChunk(chunk, meta);
+      }
     },
     error: (err) => {
       encoderErr = err;
@@ -361,13 +410,14 @@ export async function exportClipWithBurnedSubtitles(
     height,
     bitrate: 6_500_000,
     framerate: 30,
+    ...(container === 'mp4' ? { avc: { format: 'avc' as const } } : {}),
   });
 
   let audioEncoder: AudioEncoder | null = null;
   if (hasAudio && audioBuffer && audioCodec) {
     audioEncoder = new AudioEncoder({
       output: (chunk, meta) => {
-        muxer.addAudioChunk(chunk, meta);
+        muxer.addAudioChunk(chunk, meta ?? undefined);
       },
       error: (err) => {
         encoderErr = err;
@@ -382,11 +432,21 @@ export async function exportClipWithBurnedSubtitles(
     await encodeAudioBuffer(audioBuffer, audioEncoder);
   }
 
-  // Play at 2x speed (1.5x for ultra-short clips) while capturing every decoded frame via RVFC
-  video.playbackRate = clip.durationSec > 4 ? 2.0 : 1.5;
-
+  // Always encode frame 0 at t=0 immediately so at least one keyframe & decoderConfig are guaranteed
   let frameIndex = 0;
   let lastTimestampUs = -1;
+  if (video.readyState >= 2) {
+    ctx.drawImage(video, 0, 0, width, height);
+    renderActiveSubtitleAtTime(ctx, width, height, cues, 0, style);
+    const vf0 = new VideoFrame(canvas, { timestamp: 0 });
+    videoEncoder.encode(vf0, { keyFrame: true });
+    vf0.close();
+    frameIndex = 1;
+    lastTimestampUs = 0;
+  }
+
+  // Play at 2x speed (1.5x for ultra-short clips) while capturing every decoded frame via RVFC
+  video.playbackRate = clip.durationSec > 4 ? 2.0 : 1.5;
 
   await new Promise<void>((resolve, reject) => {
     let finished = false;
@@ -406,10 +466,20 @@ export async function exportClipWithBurnedSubtitles(
       }
 
       const mediaTime = metadata.mediaTime;
+      const rawTsUs = Math.round(mediaTime * 1_000_000);
+      // Skip duplicate t=0 frame if we already encoded frame 0 before play()
+      if (lastTimestampUs >= 0 && rawTsUs <= 0) {
+        if (!video.ended) {
+          video.requestVideoFrameCallback(onFrame);
+        } else {
+          finish();
+        }
+        return;
+      }
+
       ctx.drawImage(video, 0, 0, width, height);
       renderActiveSubtitleAtTime(ctx, width, height, cues, mediaTime, style);
 
-      const rawTsUs = Math.round(mediaTime * 1_000_000);
       const tsUs = rawTsUs <= lastTimestampUs ? lastTimestampUs + 1000 : rawTsUs;
       lastTimestampUs = tsUs;
 
@@ -449,6 +519,12 @@ export async function exportClipWithBurnedSubtitles(
   if (audioEncoder) {
     await audioEncoder.flush();
     audioEncoder.close();
+  }
+
+  if (container === 'mp4' && (!receivedVideoDecoderConfig || encodedVideoChunks === 0)) {
+    throw new Error(
+      'El codificador MP4 del navegador no generó la configuración del flujo de video (decoderConfig).',
+    );
   }
 
   muxer.finalize();
