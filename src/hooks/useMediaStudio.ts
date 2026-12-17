@@ -9,8 +9,11 @@ import type {
   RecordedClip,
   RecordingStatus,
 } from '../types/recorder';
+import type { SubtitleCue, SubtitleStyleConfig } from '../types/subtitles';
+import { INITIAL_SUBTITLE_STYLE } from '../types/subtitles';
 import { detectNativeRecorderFormat } from '../utils/formatEstimation';
 import { traceCameraMaskPath } from '../utils/maskDrawing';
+import { useSpeechDictation } from './useSpeechDictation';
 
 const DEFAULT_CUSTOM_POINTS = [
   { x: 0.5, y: 0.04 },
@@ -108,6 +111,9 @@ export function useMediaStudio() {
   // Camera overlay
   const [cameraConfig, setCameraConfig] = useState<CameraOverlayConfig>(INITIAL_CAMERA_CONFIG);
 
+  // Subtitles style & dictation
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleConfig>(INITIAL_SUBTITLE_STYLE);
+
   // Audio states
   const [systemAudio, setSystemAudio] = useState<AudioSourceState>({
     enabled: true,
@@ -180,6 +186,18 @@ export function useMediaStudio() {
   autoDownloadRef.current = autoDownloadNative;
   const statusRef = useRef(status);
   statusRef.current = status;
+  const subtitleStyleRef = useRef(subtitleStyle);
+  subtitleStyleRef.current = subtitleStyle;
+
+  const getExactElapsedSec = useCallback(() => {
+    if (recordingStartTsRef.current <= 0) return 0;
+    const pausedOffset =
+      accumulatedPauseMsRef.current +
+      (pauseStartedAtRef.current > 0 ? Date.now() - pauseStartedAtRef.current : 0);
+    return Math.max(0, (Date.now() - recordingStartTsRef.current - pausedOffset) / 1000);
+  }, []);
+
+  const dictation = useSpeechDictation(getExactElapsedSec);
 
   const nativeFormat = detectNativeRecorderFormat();
 
@@ -754,6 +772,8 @@ export function useMediaStudio() {
         (pauseStartedAtRef.current > 0 ? Date.now() - pauseStartedAtRef.current : 0);
       const duration = Math.max(1, Math.round(totalMs / 1000));
 
+      const capturedCues = dictation.stopRecordingDictation();
+
       const blob = new Blob(chunksRef.current, { type: actualMime });
       const url = URL.createObjectURL(blob);
       const stamp = new Date()
@@ -761,7 +781,7 @@ export function useMediaStudio() {
         .replace(/[:.]/g, '-')
         .slice(0, 19);
       const filename = `kapture_${stamp}.${ext}`;
-      const shouldAutoDownload = autoDownloadRef.current;
+      const shouldAutoDownload = autoDownloadRef.current && !subtitleStyleRef.current.enabled;
 
       if (shouldAutoDownload) {
         triggerNativeDownload(url, filename);
@@ -780,6 +800,7 @@ export function useMediaStudio() {
         height: outHeight,
         createdAt: Date.now(),
         autoDownloaded: shouldAutoDownload,
+        subtitles: capturedCues,
       };
 
       setRecordedClips((prev) => [clip, ...prev]);
@@ -794,10 +815,14 @@ export function useMediaStudio() {
     pauseStartedAtRef.current = 0;
     mediaRecorderRef.current = recorder;
 
+    if (subtitleStyleRef.current.enabled && dictation.isSupported) {
+      dictation.startRecordingDictation(true);
+    }
+
     recorder.start(500);
     setElapsedSec(0);
     setStatus('recording');
-  }, [drawCompositorFrame, ensureAudioMixer, fps, getTargetOutputSize, nativeFormat.mimeType]);
+  }, [dictation, drawCompositorFrame, ensureAudioMixer, fps, getTargetOutputSize, nativeFormat.mimeType]);
 
   const startRecording = useCallback(async () => {
     setErrorMsg(null);
@@ -827,9 +852,10 @@ export function useMediaStudio() {
     if (rec && rec.state === 'recording') {
       rec.pause();
       pauseStartedAtRef.current = Date.now();
+      dictation.pauseRecordingDictation();
       setStatus('paused');
     }
-  }, []);
+  }, [dictation]);
 
   const resumeRecording = useCallback(() => {
     const rec = mediaRecorderRef.current;
@@ -839,8 +865,18 @@ export function useMediaStudio() {
         pauseStartedAtRef.current = 0;
       }
       rec.resume();
+      if (subtitleStyleRef.current.enabled && dictation.isSupported) {
+        dictation.resumeRecordingDictation();
+      }
       setStatus('recording');
     }
+  }, [dictation]);
+
+  const updateClipSubtitles = useCallback((clipId: string, subtitles: SubtitleCue[]) => {
+    setRecordedClips((prev) =>
+      prev.map((c) => (c.id === clipId ? { ...c, subtitles } : c)),
+    );
+    setActiveClip((prev) => (prev && prev.id === clipId ? { ...prev, subtitles } : prev));
   }, []);
 
   return {
@@ -900,6 +936,12 @@ export function useMediaStudio() {
     pauseRecording,
     resumeRecording,
     stopRecording,
+
+    // Subtitles & dictation
+    subtitleStyle,
+    setSubtitleStyle,
+    dictation,
+    updateClipSubtitles,
 
     // Clips & export
     recordedClips,

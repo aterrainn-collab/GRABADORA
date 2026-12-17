@@ -20,7 +20,9 @@ import type {
   MediaDeviceOption,
   PolygonPreset,
 } from '../types/recorder';
+import type { SubtitleStyleConfig } from '../types/subtitles';
 import { PolygonVertexEditor } from './PolygonVertexEditor';
+import { SubtitlePanel } from './SubtitlePanel';
 import type { SidebarTab } from './TopBar';
 
 interface ControlSidebarProps {
@@ -54,6 +56,15 @@ interface ControlSidebarProps {
   screenHasAudioTrack: boolean;
   micAudio: AudioSourceState;
   onChangeMicAudio: (updater: (prev: AudioSourceState) => AudioSourceState) => void;
+
+  // Subtitles
+  subtitleStyle: SubtitleStyleConfig;
+  onChangeSubtitleStyle: (updater: (prev: SubtitleStyleConfig) => SubtitleStyleConfig) => void;
+  dictationSupported: boolean;
+  isListeningTest: boolean;
+  dictationError: string | null;
+  onToggleTestDictation: () => void;
+  onReplaySubtitleAnim: () => void;
 }
 
 const POLYGON_PRESETS: {
@@ -97,6 +108,13 @@ export function ControlSidebar({
   screenHasAudioTrack,
   micAudio,
   onChangeMicAudio,
+  subtitleStyle,
+  onChangeSubtitleStyle,
+  dictationSupported,
+  isListeningTest,
+  dictationError,
+  onToggleTestDictation,
+  onReplaySubtitleAnim,
 }: ControlSidebarProps) {
   const applyPolygonPreset = (presetId: PolygonPreset) => {
     const preset = POLYGON_PRESETS.find((p) => p.id === presetId);
@@ -148,35 +166,56 @@ export function ControlSidebar({
     <aside className="w-full lg:w-[340px] shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.08] bg-[#12151C] flex flex-col min-h-0">
       {/* Sidebar Segmented Switch */}
       <div className="p-3 border-b border-white/[0.07]">
-        <div className="grid grid-cols-2 gap-1 p-1 bg-[#0C0E12] rounded-lg border border-white/[0.06]">
+        <div className="grid grid-cols-3 gap-1 p-1 bg-[#0C0E12] rounded-lg border border-white/[0.06]">
           <button
             type="button"
             onClick={() => onChangeTab('sources')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'sources'
                 ? 'bg-[#1D222D] text-white'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Fuentes y audio
+            Fuentes
           </button>
           <button
             type="button"
             onClick={() => onChangeTab('camera')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'camera'
                 ? 'bg-[#1D222D] text-white'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Cámara y máscara
+            Cámara
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab('subtitles')}
+            className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              activeTab === 'subtitles'
+                ? 'bg-[#1D222D] text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Subtítulos
           </button>
         </div>
       </div>
 
       {/* Scrollable Inspector Content */}
       <div className="flex-1 overflow-y-auto studio-scroll divide-y divide-white/[0.07]">
-        {activeTab === 'sources' ? (
+        {activeTab === 'subtitles' ? (
+          <SubtitlePanel
+            style={subtitleStyle}
+            onChangeStyle={onChangeSubtitleStyle}
+            dictationSupported={dictationSupported}
+            isListeningTest={isListeningTest}
+            dictationError={dictationError}
+            onToggleTestDictation={onToggleTestDictation}
+            onReplayPreviewAnim={onReplaySubtitleAnim}
+          />
+        ) : activeTab === 'sources' ? (
           <>
             {/* 1. Screen / Window / Custom Area */}
             <section className="p-4 space-y-3.5">

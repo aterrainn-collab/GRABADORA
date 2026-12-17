@@ -6,7 +6,9 @@ import type {
   CropRect,
   RecordingStatus,
 } from '../types/recorder';
+import type { SubtitleStyleConfig } from '../types/subtitles';
 import { getCameraCssClipPath, getPolygonSvgPoints } from '../utils/maskDrawing';
+import { renderSubtitleText } from '../utils/subtitleRenderer';
 
 interface StudioStageProps {
   screenStream: MediaStream | null;
@@ -25,6 +27,10 @@ interface StudioStageProps {
   onChangeCameraConfig: (updater: (prev: CameraOverlayConfig) => CameraOverlayConfig) => void;
   status: RecordingStatus;
   countdownValue: number;
+  subtitleStyle: SubtitleStyleConfig;
+  onChangeSubtitleStyle: (updater: (prev: SubtitleStyleConfig) => SubtitleStyleConfig) => void;
+  liveSubtitleText: string;
+  subtitleAnimReplayKey: number;
 }
 
 type DragHandle =
@@ -39,12 +45,14 @@ type DragHandle =
   | 'w';
 
 interface ActiveInteraction {
-  target: 'camera' | 'crop';
+  target: 'camera' | 'crop' | 'subtitle';
   handle: DragHandle;
   startX: number;
   startY: number;
   initialCam: CameraOverlayConfig;
   initialCrop: CropRect;
+  initialSubX: number;
+  initialSubY: number;
   boundsRect: DOMRect;
   stageAspect: number;
 }
@@ -66,11 +74,16 @@ export function StudioStage({
   onChangeCameraConfig,
   status,
   countdownValue,
+  subtitleStyle,
+  onChangeSubtitleStyle,
+  liveSubtitleText,
+  subtitleAnimReplayKey,
 }: StudioStageProps) {
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
   const screenVideoElRef = useRef<HTMLVideoElement | null>(null);
   const cameraVideoElRef = useRef<HTMLVideoElement | null>(null);
   const mirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const subtitlePreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [previewFinalOutput, setPreviewFinalOutput] = useState(false);
   const [interaction, setInteraction] = useState<ActiveInteraction | null>(null);
@@ -126,6 +139,18 @@ export function StudioStage({
     const handleMove = (e: PointerEvent) => {
       const dx = (e.clientX - interaction.startX) / interaction.boundsRect.width;
       const dy = (e.clientY - interaction.startY) / interaction.boundsRect.height;
+
+      if (interaction.target === 'subtitle') {
+        const nextX = Math.max(0.1, Math.min(0.9, interaction.initialSubX + dx));
+        const nextY = Math.max(0.08, Math.min(0.94, interaction.initialSubY + dy));
+        onChangeSubtitleStyle((prev) => ({
+          ...prev,
+          positionPreset: 'custom',
+          x: nextX,
+          y: nextY,
+        }));
+        return;
+      }
 
       if (interaction.target === 'camera') {
         const init = interaction.initialCam;
@@ -218,7 +243,67 @@ export function StudioStage({
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
     };
-  }, [interaction, onChangeCameraConfig, onChangeCropRect]);
+  }, [interaction, onChangeCameraConfig, onChangeCropRect, onChangeSubtitleStyle]);
+
+  // Live transparent Canvas subtitle preview renderer (shares exact rendering engine with export)
+  useEffect(() => {
+    const showDuringRecording = status === 'recording' && subtitleStyle.enabled && liveSubtitleText.trim().length > 0;
+    const showPreRecordPreview = status !== 'recording' && subtitleStyle.showPreviewOnStage;
+
+    const canvas = subtitlePreviewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    if (!showDuringRecording && !showPreRecordPreview) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
+    let rafId = 0;
+    const startedAt = performance.now();
+    const cycleDurSec = 2.8;
+
+    const drawFrame = (now: number) => {
+      const w = outputSize.width;
+      const h = outputSize.height;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      ctx.clearRect(0, 0, w, h);
+
+      const textToRender = showDuringRecording
+        ? liveSubtitleText
+        : subtitleStyle.previewText;
+
+      const elapsedCycle = showDuringRecording
+        ? 0.5
+        : ((now - startedAt) / 1000) % cycleDurSec;
+
+      renderSubtitleText(
+        ctx,
+        w,
+        h,
+        textToRender,
+        subtitleStyle,
+        elapsedCycle,
+        cycleDurSec,
+      );
+
+      rafId = requestAnimationFrame(drawFrame);
+    };
+
+    rafId = requestAnimationFrame(drawFrame);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    liveSubtitleText,
+    outputSize.height,
+    outputSize.width,
+    status,
+    subtitleAnimReplayKey,
+    subtitleStyle,
+  ]);
 
   const applyCropPreset = (preset: 'free' | '16:9' | '4:3' | '9:16' | '1:1') => {
     setCropAspectPreset(preset);
@@ -264,6 +349,30 @@ export function StudioStage({
       startY: e.clientY,
       initialCam: { ...cameraConfig },
       initialCrop: { ...cropRect },
+      initialSubX: subtitleStyle.x,
+      initialSubY: subtitleStyle.y,
+      boundsRect: rect,
+      stageAspect: rect.width / Math.max(1, rect.height),
+    });
+  };
+
+  const startSubtitleInteraction = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const parentEl = (e.currentTarget as HTMLElement).closest('[data-output-frame="true"]') as HTMLElement | null;
+    const rect = parentEl?.getBoundingClientRect() ?? stageBoxRef.current?.getBoundingClientRect();
+    if (!rect) return;
+
+    setInteraction({
+      target: 'subtitle',
+      handle: 'move',
+      startX: e.clientX,
+      startY: e.clientY,
+      initialCam: { ...cameraConfig },
+      initialCrop: { ...cropRect },
+      initialSubX: subtitleStyle.x,
+      initialSubY: subtitleStyle.y,
       boundsRect: rect,
       stageAspect: rect.width / Math.max(1, rect.height),
     });
@@ -282,6 +391,8 @@ export function StudioStage({
       startY: e.clientY,
       initialCam: { ...cameraConfig },
       initialCrop: { ...cropRect },
+      initialSubX: subtitleStyle.x,
+      initialSubY: subtitleStyle.y,
       boundsRect: rect,
       stageAspect: rect.width / Math.max(1, rect.height),
     });
@@ -430,6 +541,35 @@ export function StudioStage({
     );
   };
 
+  const renderSubtitleOverlay = () => {
+    const showPreview =
+      (status === 'recording' && subtitleStyle.enabled && liveSubtitleText.trim().length > 0) ||
+      (status !== 'recording' && subtitleStyle.showPreviewOnStage);
+
+    return (
+      <div className="absolute inset-0 z-20 pointer-events-none">
+        <canvas
+          ref={subtitlePreviewCanvasRef}
+          className="w-full h-full object-contain pointer-events-none"
+        />
+        {showPreview && status !== 'recording' && (
+          <button
+            type="button"
+            onPointerDown={startSubtitleInteraction}
+            title="Arrastrar posición de subtítulos"
+            style={{
+              left: `${subtitleStyle.x * 100}%`,
+              top: `${subtitleStyle.y * 100}%`,
+            }}
+            className="absolute -translate-x-1/2 -translate-y-1/2 px-3 py-1 rounded border border-dashed border-blue-400/45 bg-transparent hover:border-blue-400 text-[10px] font-mono text-blue-300/0 hover:text-blue-200 hover:bg-black/45 cursor-grab active:cursor-grabbing pointer-events-auto transition-colors whitespace-nowrap"
+          >
+            Mover subtítulo
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col flex-1 min-w-0 min-h-0 bg-[#0C0E12]">
       {/* Stage Top Utility Strip */}
@@ -535,7 +675,7 @@ export function StudioStage({
                       Puedes colocar y configurar la máscara de tu cámara desde ahora.
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2 relative z-30">
                     <button
                       type="button"
                       onClick={() => {
@@ -644,11 +784,13 @@ export function StudioStage({
                     ))}
 
                     {renderCameraOverlay()}
+                    {renderSubtitleOverlay()}
                   </div>
                 </>
               ) : (
                 <div data-output-frame="true" className="absolute inset-0 z-20 pointer-events-none">
                   {renderCameraOverlay()}
+                  {renderSubtitleOverlay()}
                 </div>
               )}
             </>

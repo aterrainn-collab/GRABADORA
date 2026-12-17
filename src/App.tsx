@@ -16,24 +16,33 @@ export default function App() {
   const studio = useMediaStudio();
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('sources');
   const [showExportModal, setShowExportModal] = useState(false);
+  const [isTestingDictation, setIsTestingDictation] = useState(false);
+  const [subtitleAnimReplayKey, setSubtitleAnimReplayKey] = useState(0);
 
   const activeNav = showExportModal
     ? 'recordings'
     : sidebarTab === 'camera'
       ? 'camera'
-      : 'sources';
+      : sidebarTab === 'subtitles'
+        ? 'subtitles'
+        : 'sources';
 
-  const handleSelectNav = (nav: 'stage' | 'sources' | 'camera' | 'recordings') => {
+  const handleSelectNav = (nav: 'stage' | 'sources' | 'camera' | 'subtitles' | 'recordings') => {
     if (nav === 'recordings') {
       setShowExportModal(true);
       return;
     }
     setShowExportModal(false);
     if (nav === 'camera') setSidebarTab('camera');
+    else if (nav === 'subtitles') setSidebarTab('subtitles');
     else if (nav === 'sources') setSidebarTab('sources');
   };
 
   const handleTopBarPrimary = () => {
+    if (isTestingDictation) {
+      studio.dictation.stopTestDictation();
+      setIsTestingDictation(false);
+    }
     if (studio.status === 'recording' || studio.status === 'paused') {
       studio.stopRecording();
     } else {
@@ -41,7 +50,25 @@ export default function App() {
     }
   };
 
-  // Automatically open ExportModal when a new clip finishes recording
+  const handleToggleTestDictation = () => {
+    if (isTestingDictation) {
+      studio.dictation.stopTestDictation();
+      setIsTestingDictation(false);
+    } else {
+      studio.setSubtitleStyle((prev) => ({ ...prev, showPreviewOnStage: true }));
+      setIsTestingDictation(true);
+      studio.dictation.startTestDictation((text) => {
+        studio.setSubtitleStyle((prev) => ({ ...prev, previewText: text }));
+      });
+    }
+  };
+
+  const latestLiveCueText =
+    studio.dictation.interimText ||
+    (studio.dictation.liveCues.length > 0
+      ? studio.dictation.liveCues[studio.dictation.liveCues.length - 1].text
+      : '');
+
   const activeClip = studio.activeClip;
 
   return (
@@ -91,6 +118,10 @@ export default function App() {
             onChangeCameraConfig={studio.setCameraConfig}
             status={studio.status}
             countdownValue={studio.countdownValue}
+            subtitleStyle={studio.subtitleStyle}
+            onChangeSubtitleStyle={studio.setSubtitleStyle}
+            liveSubtitleText={latestLiveCueText}
+            subtitleAnimReplayKey={subtitleAnimReplayKey}
           />
 
           <TransportDock
@@ -105,7 +136,13 @@ export default function App() {
             onChangeUseCountdown={studio.setUseCountdown}
             autoDownloadNative={studio.autoDownloadNative}
             onChangeAutoDownloadNative={studio.setAutoDownloadNative}
-            onStart={studio.startRecording}
+            onStart={() => {
+              if (isTestingDictation) {
+                studio.dictation.stopTestDictation();
+                setIsTestingDictation(false);
+              }
+              studio.startRecording();
+            }}
             onPause={studio.pauseRecording}
             onResume={studio.resumeRecording}
             onStop={studio.stopRecording}
@@ -138,14 +175,23 @@ export default function App() {
           screenHasAudioTrack={studio.screenHasAudioTrack}
           micAudio={studio.micAudio}
           onChangeMicAudio={studio.setMicAudio}
+          subtitleStyle={studio.subtitleStyle}
+          onChangeSubtitleStyle={studio.setSubtitleStyle}
+          dictationSupported={studio.dictation.isSupported}
+          isListeningTest={isTestingDictation && studio.dictation.isListening}
+          dictationError={studio.dictation.dictationError}
+          onToggleTestDictation={handleToggleTestDictation}
+          onReplaySubtitleAnim={() => setSubtitleAnimReplayKey((k) => k + 1)}
         />
       </div>
 
-      {/* Post-recording Export & Optional Conversion Modal */}
+      {/* Post-recording Export, Subtitle Editor & Optional Conversion Modal */}
       {(showExportModal || activeClip !== null) && (
         <ExportModal
           clips={studio.recordedClips}
           activeClip={activeClip ?? studio.recordedClips[0] ?? null}
+          subtitleStyle={studio.subtitleStyle}
+          onUpdateClipSubtitles={studio.updateClipSubtitles}
           onSelectClip={(clip) => studio.setActiveClip(clip)}
           onClose={() => {
             setShowExportModal(false);

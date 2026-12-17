@@ -1,3 +1,5 @@
+import type { SubtitleCue } from './subtitles';
+
 export type CaptureMode = 'fullscreen' | 'window' | 'custom';
 
 export type MaskType = 'circle' | 'rounded' | 'polygon';
@@ -69,6 +71,7 @@ export interface RecordedClip {
   height: number;
   createdAt: number;
   autoDownloaded: boolean;
+  subtitles: SubtitleCue[];
 }
 
 export interface MediaDeviceOption {

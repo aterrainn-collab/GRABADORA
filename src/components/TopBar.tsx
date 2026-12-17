@@ -1,10 +1,10 @@
 import type { RecordingStatus } from '../types/recorder';
 
-export type SidebarTab = 'sources' | 'camera';
+export type SidebarTab = 'sources' | 'camera' | 'subtitles';
 
 interface TopBarProps {
-  activeNav: 'stage' | 'sources' | 'camera' | 'recordings';
-  onSelectNav: (nav: 'stage' | 'sources' | 'camera' | 'recordings') => void;
+  activeNav: 'stage' | 'sources' | 'camera' | 'subtitles' | 'recordings';
+  onSelectNav: (nav: 'stage' | 'sources' | 'camera' | 'subtitles' | 'recordings') => void;
   status: RecordingStatus;
   recordingsCount: number;
   onPrimaryAction: () => void;
@@ -60,6 +60,17 @@ export function TopBar({
           }`}
         >
           Cámara y máscaras
+        </button>
+        <button
+          type="button"
+          onClick={() => onSelectNav('subtitles')}
+          className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            activeNav === 'subtitles'
+              ? 'text-white border-blue-500'
+              : 'text-slate-400 border-transparent hover:text-slate-200'
+          }`}
+        >
+          Subtítulos
         </button>
         <button
           type="button"
